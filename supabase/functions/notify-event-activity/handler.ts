@@ -1,4 +1,11 @@
-export type EventNotificationKind = 'member_joined' | 'event_updated';
+export type EventNotificationKind = 'member_joined' | 'event_updated' | 'event_created';
+
+export type EventPushSubscription = {
+  endpoint: string;
+  user_id: string;
+  p256dh: string;
+  auth: string;
+};
 
 export interface EventNotification {
   kind: EventNotificationKind;
@@ -69,6 +76,10 @@ export function getEventNotification(
     };
   }
 
+  if (payload.table === 'tours' && payload.type === 'INSERT') {
+    return { kind: 'event_created', seasonSlug, tourId, joiningUserId: null };
+  }
+
   if (
     payload.table === 'tours' &&
     payload.type === 'UPDATE' &&
@@ -79,6 +90,56 @@ export function getEventNotification(
   }
 
   return null;
+}
+
+async function readByCursor<T>(
+  load: (cursor: string | null) => Promise<T[]>,
+  key: (row: T) => string,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await load(cursor);
+    if (page.length === 0) return rows;
+    const next = key(page[page.length - 1]);
+    if (!next || next === cursor) throw new Error('Could not paginate event push recipients');
+    rows.push(...page);
+    cursor = next;
+  }
+}
+
+export async function getNewEventSubscriptions(
+  organizerId: string | null,
+  options: {
+    loadSubscriptions: (cursor: string | null) => Promise<EventPushSubscription[]>;
+    loadApprovedMembers: (userIds: string[], cursor: string | null) => Promise<{ user_id: string }[]>;
+  },
+): Promise<EventPushSubscription[]> {
+  const subscriptions = await readByCursor(options.loadSubscriptions, (subscription) => subscription.endpoint);
+  const userIds = [...new Set(subscriptions.map((subscription) => subscription.user_id))]
+    .filter((userId) => userId !== organizerId);
+  const approvedIds = new Set<string>();
+  for (let offset = 0; offset < userIds.length; offset += 100) {
+    const batch = userIds.slice(offset, offset + 100);
+    const members = await readByCursor(
+      (cursor) => options.loadApprovedMembers(batch, cursor),
+      (member) => member.user_id,
+    );
+    for (const member of members) approvedIds.add(member.user_id);
+  }
+  return subscriptions.filter((subscription) => approvedIds.has(subscription.user_id));
+}
+
+export async function deliverEventPushes<T>(
+  subscriptions: T[],
+  send: (subscription: T) => Promise<void>,
+): Promise<number> {
+  let failures = 0;
+  for (let offset = 0; offset < subscriptions.length; offset += 50) {
+    const results = await Promise.allSettled(subscriptions.slice(offset, offset + 50).map(send));
+    failures += results.filter((result) => result.status === 'rejected').length;
+  }
+  return failures;
 }
 
 export function getEventNotificationRecipients(

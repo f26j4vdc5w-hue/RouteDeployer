@@ -121,6 +121,7 @@ export function EventPushToggle({ userId }: { userId: string }) {
   return (
     <section className="admin-card" aria-labelledby="event-push-title">
       <h2 className="community__section-title" id="event-push-title">Event-Mitteilungen</h2>
+      <p className="community__hint">Erhalte Mitteilungen über neue Events, Änderungen an Events, an denen du teilnimmst, und neue Zusagen für deine eigenen Events.</p>
       <p className="community__hint">{getPushSetupExplanation(deviceType, standalone)}</p>
       {!supported && (
         <p className="community__hint" role="status">

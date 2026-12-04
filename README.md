@@ -152,7 +152,9 @@ der jeweilige Browser-Push-Dienst stellt die Mitteilungen zu.
 Freigegebene Mitglieder können unter **Einstellungen → Event-Mitteilungen**
 Push auf jedem gewünschten Gerät aktivieren. Organisatoren erhalten bei einer
 neuen Zusage eine Mitteilung; aktuelle Teilnehmer erhalten Mitteilungen, wenn
-sich sichtbare Eventdetails ändern. Technische Änderungen und Zusageänderungen
+sich sichtbare Eventdetails ändern. Bei einem neuen Event werden alle
+freigegebenen Mitglieder mit aktiviertem Event-Push benachrichtigt, außer dem
+Organisator. Technische Änderungen und Zusageänderungen
 lösen keine Event-Update-Mitteilung aus. Push-Mitteilungen enthalten keine
 Teilnehmerdaten.
 
@@ -167,10 +169,12 @@ Für den Betrieb:
    `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` und `WEBHOOK_SECRET`.
 3. Unter Database Webhooks zwei POST-Webhook-Aufrufe auf dieselbe Funktion
    einrichten: `public.community_rsvps` bei INSERT sowie `public.tours` bei
-   UPDATE. Für beide `x-webhook-secret` mit demselben `WEBHOOK_SECRET` setzen.
+   INSERT und UPDATE. Für beide `x-webhook-secret` mit demselben
+   `WEBHOOK_SECRET` setzen. Bei bestehender Einrichtung den `public.tours`-
+   Webhook um INSERT erweitern und die Edge Function erneut deployen.
 
-Die Funktion verarbeitet nur Zusagen für die Kollektion `events` und
-inhaltliche Änderungen an Events. Es werden nur freigegebene Mitglieder mit
+Die Funktion verarbeitet nur neue Events, Zusagen für die Kollektion `events`
+und inhaltliche Änderungen an Events. Es werden nur freigegebene Mitglieder mit
 bestätigter E-Mail und einem aktiven Event-Push-Abonnement benachrichtigt.
 Ungültige Geräte-Abonnements werden beim Versand entfernt.
 
