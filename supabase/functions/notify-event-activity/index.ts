@@ -1,9 +1,12 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 import {
+  deliverEventPushes,
   getEventNotification,
   getEventNotificationRecipients,
+  getNewEventSubscriptions,
   type DatabaseWebhookPayload,
+  type EventPushSubscription,
 } from './handler.ts';
 
 Deno.serve(async (request) => {
@@ -44,55 +47,91 @@ Deno.serve(async (request) => {
     if (eventError) throw eventError;
     if (!event) return new Response('Event no longer exists');
 
-    let attendeeIds: string[] = [];
-    if (notification.kind === 'event_updated') {
-      const { data, error } = await supabase
-        .from('community_rsvps')
+    let subscriptions: Pick<EventPushSubscription, 'endpoint' | 'p256dh' | 'auth'>[];
+    if (notification.kind === 'event_created') {
+      subscriptions = await getNewEventSubscriptions(event.organizer_id, {
+        loadSubscriptions: async (cursor) => {
+          let query = supabase
+            .from('event_push_subscriptions')
+            .select('endpoint, user_id, p256dh, auth')
+            .order('endpoint')
+            .limit(100);
+          if (cursor) query = query.gt('endpoint', cursor);
+          const { data, error } = await query;
+          if (error || !data) throw new Error('Could not load event push subscriptions');
+          return data;
+        },
+        loadApprovedMembers: async (userIds, cursor) => {
+          let query = supabase
+            .from('community_members')
+            .select('user_id')
+            .in('user_id', userIds)
+            .eq('status', 'approved')
+            .not('email_confirmed_at', 'is', null)
+            .order('user_id')
+            .limit(100);
+          if (cursor) query = query.gt('user_id', cursor);
+          const { data, error } = await query;
+          if (error || !data) throw new Error('Could not load approved event push recipients');
+          return data;
+        },
+      });
+    } else {
+      let attendeeIds: string[] = [];
+      if (notification.kind === 'event_updated') {
+        const { data, error } = await supabase
+          .from('community_rsvps')
+          .select('user_id')
+          .eq('season_slug', notification.seasonSlug)
+          .eq('collection_slug', 'events')
+          .eq('tour_id', notification.tourId);
+        if (error) throw error;
+        attendeeIds = (data ?? []).map((attendee) => attendee.user_id);
+      }
+
+      const recipients = getEventNotificationRecipients(
+        notification,
+        event.organizer_id,
+        attendeeIds,
+      );
+      if (!recipients.length) return new Response('No recipients');
+
+      const { data: approvedMembers, error: memberError } = await supabase
+        .from('community_members')
         .select('user_id')
-        .eq('season_slug', notification.seasonSlug)
-        .eq('collection_slug', 'events')
-        .eq('tour_id', notification.tourId);
-      if (error) throw error;
-      attendeeIds = (data ?? []).map((attendee) => attendee.user_id);
+        .in('user_id', recipients)
+        .eq('status', 'approved')
+        .not('email_confirmed_at', 'is', null);
+      if (memberError) throw memberError;
+      const approvedIds = (approvedMembers ?? []).map((member) => member.user_id);
+      if (!approvedIds.length) return new Response('No approved recipients');
+
+      const { data, error: subscriptionError } = await supabase
+        .from('event_push_subscriptions')
+        .select('endpoint, p256dh, auth')
+        .in('user_id', approvedIds);
+      if (subscriptionError) throw subscriptionError;
+      subscriptions = data ?? [];
     }
-
-    const recipients = getEventNotificationRecipients(
-      notification,
-      event.organizer_id,
-      attendeeIds,
-    );
-    if (!recipients.length) return new Response('No recipients');
-
-    const { data: approvedMembers, error: memberError } = await supabase
-      .from('community_members')
-      .select('user_id')
-      .in('user_id', recipients)
-      .eq('status', 'approved')
-      .not('email_confirmed_at', 'is', null);
-    if (memberError) throw memberError;
-    const approvedIds = (approvedMembers ?? []).map((member) => member.user_id);
-    if (!approvedIds.length) return new Response('No approved recipients');
-
-    const { data: subscriptions, error: subscriptionError } = await supabase
-      .from('event_push_subscriptions')
-      .select('endpoint, p256dh, auth')
-      .in('user_id', approvedIds);
-    if (subscriptionError) throw subscriptionError;
     if (!subscriptions?.length) return new Response('No subscriptions');
 
     const title = notification.kind === 'member_joined'
       ? `Neue Zusage: ${event.title}`
-      : `Event aktualisiert: ${event.title}`;
+      : notification.kind === 'event_created'
+        ? `Neues Event: ${event.title}`
+        : `Event aktualisiert: ${event.title}`;
     const body = notification.kind === 'member_joined'
       ? 'Eine Person nimmt an deinem Event teil.'
-      : 'Details zu einem Event, an dem du teilnimmst, wurden geändert.';
+      : notification.kind === 'event_created'
+        ? 'Ein neues Event wurde erstellt.'
+        : 'Details zu einem Event, an dem du teilnimmst, wurden geändert.';
     const message = JSON.stringify({
       title,
       body,
       url: `${encodeURIComponent(notification.seasonSlug)}/events/?tour=${encodeURIComponent(notification.tourId)}`,
     });
 
-    await Promise.all(subscriptions.map(async (subscription) => {
+    const failures = await deliverEventPushes(subscriptions, async (subscription) => {
       try {
         await webpush.sendNotification(
           {
@@ -116,7 +155,12 @@ Deno.serve(async (request) => {
         }
         throw cause;
       }
-    }));
+    });
+
+    if (failures) {
+      console.error(`Event push delivery failed for ${failures} subscription(s)`);
+      return new Response('Event push delivery failed', { status: 500 });
+    }
 
     return new Response('OK');
   } catch (cause) {
