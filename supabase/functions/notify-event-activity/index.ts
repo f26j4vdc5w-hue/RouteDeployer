@@ -125,7 +125,7 @@ Deno.serve(async (request) => {
         .eq('status', 'approved')
         .not('email_confirmed_at', 'is', null);
       if (memberError) throw memberError;
-      const approvedIds = (approvedMembers ?? []).map((member) => member.user_id);
+      const approvedIds = (approvedMembers ?? []).map((member: { user_id: string }) => member.user_id);
       if (!approvedIds.length) return new Response('No approved recipients');
 
       const { data, error: subscriptionError } = await supabase
