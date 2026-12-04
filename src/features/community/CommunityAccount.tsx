@@ -14,6 +14,7 @@ import {
 } from './authRedirect';
 import { usePendingMemberCount } from './usePendingMemberCount';
 import { PushNotificationSettings } from './PushNotificationSettings';
+import { EventPushToggle } from './EventPushToggle';
 import './community.css';
 
 interface Props {
@@ -574,6 +575,9 @@ export function CommunityAccount({
                     </button>
                   </section>
                   <PushNotificationSettings />
+                  {member?.status === 'approved' && member.email_confirmed_at && (
+                    <EventPushToggle userId={member.user_id} />
+                  )}
                   <section className="admin-card" aria-label="Mitgliedschaft">
                     {!error && member?.status === 'approved' && member.email_confirmed_at ? (
                       <p className="community__message" role="status">Dein Community-Zugang ist freigeschaltet.</p>

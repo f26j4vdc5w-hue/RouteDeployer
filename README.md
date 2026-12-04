@@ -147,6 +147,33 @@ Bestehende Anfragen werden nicht nachträglich als Push verschickt. Beim
 Aktivieren speichert Supabase die Push-Adresse und Schlüssel des Geräts;
 der jeweilige Browser-Push-Dienst stellt die Mitteilungen zu.
 
+### Event-Mitteilungen
+
+Freigegebene Mitglieder können unter **Einstellungen → Event-Mitteilungen**
+Push auf jedem gewünschten Gerät aktivieren. Organisatoren erhalten bei einer
+neuen Zusage eine Mitteilung; aktuelle Teilnehmer erhalten Mitteilungen, wenn
+sich sichtbare Eventdetails ändern. Technische Änderungen und Zusageänderungen
+lösen keine Event-Update-Mitteilung aus. Push-Mitteilungen enthalten keine
+Teilnehmerdaten.
+
+Für den Betrieb:
+
+1. Die Migration `202612040001_event_push_notifications.sql` anwenden. Sie
+   richtet die geschützten Geräte-Abonnements ein und aktiviert vollständige
+   alte Event-Datensätze für den Änderungsvergleich.
+2. Die Edge Function `notify-event-activity` mit
+   `supabase functions deploy notify-event-activity --no-verify-jwt`
+   veröffentlichen. Sie verwendet die bestehenden Secrets `VAPID_PUBLIC_KEY`,
+   `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` und `WEBHOOK_SECRET`.
+3. Unter Database Webhooks zwei POST-Webhook-Aufrufe auf dieselbe Funktion
+   einrichten: `public.community_rsvps` bei INSERT sowie `public.tours` bei
+   UPDATE. Für beide `x-webhook-secret` mit demselben `WEBHOOK_SECRET` setzen.
+
+Die Funktion verarbeitet nur Zusagen für die Kollektion `events` und
+inhaltliche Änderungen an Events. Es werden nur freigegebene Mitglieder mit
+bestätigter E-Mail und einem aktiven Event-Push-Abonnement benachrichtigt.
+Ungültige Geräte-Abonnements werden beim Versand entfernt.
+
 ### Getränkekasse
 
 Unter `getraenke/` können freigegebene Mitglieder Getränke selbst eintragen.
