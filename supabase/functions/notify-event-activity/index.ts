@@ -108,7 +108,7 @@ Deno.serve(async (request) => {
           .eq('collection_slug', 'events')
           .eq('tour_id', notification.tourId);
         if (error) throw error;
-        attendeeIds = (data ?? []).map((attendee) => attendee.user_id);
+        attendeeIds = (data ?? []).map((attendee: { user_id: string }) => attendee.user_id);
       }
 
       const recipients = getEventNotificationRecipients(
