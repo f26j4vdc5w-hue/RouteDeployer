@@ -76,6 +76,28 @@ Deno.serve(async (request) => {
           return data;
         },
       });
+    } else if (notification.kind === 'member_joined') {
+      // For new RSVPs, only notify the organizer (simple case)
+      if (!event.organizer_id) {
+        return new Response('No organizer to notify');
+      }
+      const { data: orgApproved, error: orgError } = await supabase
+        .from('community_members')
+        .select('user_id')
+        .eq('user_id', event.organizer_id)
+        .eq('status', 'approved')
+        .not('email_confirmed_at', 'is', null)
+        .maybeSingle();
+      if (orgError) throw orgError;
+      if (!orgApproved) {
+        return new Response('Organizer not approved');
+      }
+      const { data: orgSubs, error: subError } = await supabase
+        .from('event_push_subscriptions')
+        .select('endpoint, p256dh, auth')
+        .eq('user_id', event.organizer_id);
+      if (subError) throw subError;
+      subscriptions = orgSubs ?? [];
     } else {
       let attendeeIds: string[] = [];
       if (notification.kind === 'event_updated') {
@@ -139,18 +161,21 @@ Deno.serve(async (request) => {
             keys: { p256dh: subscription.p256dh, auth: subscription.auth },
           },
           message,
-          { ttl: 3600 },
+          { TTL: 3600 },
         );
       } catch (cause) {
         const statusCode = cause && typeof cause === 'object' && 'statusCode' in cause
           ? cause.statusCode
           : undefined;
+        const errorMessage = cause instanceof Error ? cause.message : String(cause);
+        console.warn(`Push delivery failed: status=${statusCode}, error=${errorMessage}`);
         if (statusCode === 404 || statusCode === 410) {
           const { error } = await supabase
             .from('event_push_subscriptions')
             .delete()
             .eq('endpoint', subscription.endpoint);
           if (error) throw error;
+          console.info(`Removed invalid subscription endpoint`);
           return;
         }
         throw cause;
@@ -162,10 +187,11 @@ Deno.serve(async (request) => {
       return new Response('Event push delivery failed', { status: 500 });
     }
 
+    console.info(`Successfully delivered push notifications to ${subscriptions.length} subscription(s)`);
     return new Response('OK');
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Event push delivery failed';
-    console.error(message);
+    console.error(`Function error: ${message}`);
     return new Response('Event push delivery failed', { status: 500 });
   }
 });
