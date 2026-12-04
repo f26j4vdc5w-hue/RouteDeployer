@@ -1,0 +1,7 @@
+{
+  "version": "3",
+  "packages": {
+    "npm:@supabase/supabase-js@2": {},
+    "npm:web-push@3.6.7": {}
+  }
+}
